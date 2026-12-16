@@ -1,353 +1,323 @@
-/* The joke must read alone: exploded cushion + fluff everywhere + raised
-   paw, side-glance and head-shake arcs = a dog denying everything. */
-// Deny Everything: The Golden Retriever Sofa Cushion Contest
-// One editorial cartoon, drawn from scratch with a tiny software rasterizer.
-// No dependencies, no fonts, no external assets: shapes in, PNG out.
+// Deny Everything: The Golden Retriever Sofa Cushion Contest — v2
+// Changed hinge: police lineup / mugshot. The golden retriever stands
+// center-frame in a height-chart lineup holding a placard, flanked by two
+// smaller innocent suspects (cat, teddy), shredded cushion as Exhibit A on
+// the table, fluff stuck to its head, one paw raised in denial, side-eye
+// toward the cushion. No rendered words anywhere.
 import { deflateSync } from "node:zlib";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-const W = 1024, H = 1024, SS = 2; // supersample x2, downsample for anti-aliasing
-const SW = W * SS, SH = H * SS;
-const buf = new Uint8Array(SW * SH * 3);
+const W = 1024, H = 1024, SS = 2; // supersample 2x, box-downsample
+const RW = W * SS, RH = H * SS;
+const buf = new Uint8Array(RW * RH * 3);
 
-type RGB = [number, number, number];
-const C = {
-  ink: [58, 38, 28] as RGB,        // warm cartoon outline
-  wall: [246, 231, 205] as RGB,
-  wallStripe: [240, 219, 185] as RGB,
-  floor: [176, 118, 72] as RGB,
-  floorDark: [150, 96, 56] as RGB,
-  rug: [178, 74, 62] as RGB,
-  rugRing: [222, 164, 96] as RGB,
-  sofa: [38, 116, 124] as RGB,
-  sofaLight: [58, 142, 150] as RGB,
-  sofaDark: [26, 88, 96] as RGB,
-  sofaHole: [18, 52, 58] as RGB,
-  wood: [110, 70, 40] as RGB,
-  gold: [226, 158, 58] as RGB,
-  goldLight: [240, 184, 92] as RGB,
-  goldDark: [188, 118, 34] as RGB,
-  cream: [252, 236, 198] as RGB,
-  nose: [52, 36, 34] as RGB,
-  tongue: [232, 122, 134] as RGB,
-  collar: [198, 52, 52] as RGB,
-  tag: [246, 196, 72] as RGB,
-  fluff: [255, 253, 248] as RGB,
-  fluffShade: [216, 222, 230] as RGB,
-  white: [255, 255, 255] as RGB,
-  shadow: [214, 192, 158] as RGB,
-};
+type Col = [number, number, number];
+const C = (hex: number): Col => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 
-function setPx(x: number, y: number, c: RGB) {
-  if (x < 0 || y < 0 || x >= SW || y >= SH) return;
-  const i = (y * SW + x) * 3;
-  buf[i] = c[0]; buf[i + 1] = c[1]; buf[i + 2] = c[2];
+function blend(x: number, y: number, c: Col, a: number): void {
+  if (x < 0 || y < 0 || x >= RW || y >= RH) return;
+  const i = (y * RW + x) * 3;
+  buf[i] = buf[i] + (c[0] - buf[i]) * a;
+  buf[i + 1] = buf[i + 1] + (c[1] - buf[i + 1]) * a;
+  buf[i + 2] = buf[i + 2] + (c[2] - buf[i + 2]) * a;
 }
 
-// Paint every supersampled pixel whose centre (in 1024-space) passes `inside`,
-// scanning only the given bounding box.
-function paint(x0: number, y0: number, x1: number, y1: number,
-               inside: (x: number, y: number) => boolean, c: RGB) {
-  const ax = Math.max(0, Math.floor(x0 * SS)), bx = Math.min(SW - 1, Math.ceil(x1 * SS));
-  const ay = Math.max(0, Math.floor(y0 * SS)), by = Math.min(SH - 1, Math.ceil(y1 * SS));
-  for (let y = ay; y <= by; y++)
-    for (let x = ax; x <= bx; x++)
-      if (inside((x + 0.5) / SS, (y + 0.5) / SS)) setPx(x, y, c);
+// Generic shape fill: test each pixel in the bbox (coords in 1024-space).
+function fill(
+  x0: number, y0: number, x1: number, y1: number,
+  inside: (x: number, y: number) => boolean, c: Col, a = 1,
+): void {
+  const sx = Math.max(0, Math.floor(x0 * SS)), ex = Math.min(RW - 1, Math.ceil(x1 * SS));
+  const sy = Math.max(0, Math.floor(y0 * SS)), ey = Math.min(RH - 1, Math.ceil(y1 * SS));
+  for (let y = sy; y <= ey; y++)
+    for (let x = sx; x <= ex; x++)
+      if (inside((x + 0.5) / SS, (y + 0.5) / SS)) blend(x, y, c, a);
 }
 
-function ellipse(cx: number, cy: number, rx: number, ry: number, c: RGB, rot = 0) {
-  const r = Math.max(rx, ry) + 2, cs = Math.cos(rot), sn = Math.sin(rot);
-  paint(cx - r, cy - r, cx + r, cy + r, (x, y) => {
-    const dx = x - cx, dy = y - cy;
-    const u = (dx * cs + dy * sn) / rx, v = (-dx * sn + dy * cs) / ry;
+function rect(x: number, y: number, w: number, h: number, c: Col, a = 1): void {
+  fill(x, y, x + w, y + h, (px, py) => px >= x && px <= x + w && py >= y && py <= y + h, c, a);
+}
+function rrect(x: number, y: number, w: number, h: number, r: number, c: Col, a = 1): void {
+  fill(x, y, x + w, y + h, (px, py) => {
+    const dx = Math.max(x + r - px, 0, px - (x + w - r));
+    const dy = Math.max(y + r - py, 0, py - (y + h - r));
+    return dx * dx + dy * dy <= r * r;
+  }, c, a);
+}
+function ellipse(cx: number, cy: number, rx: number, ry: number, c: Col, a = 1, rot = 0): void {
+  const m = Math.max(rx, ry);
+  const cos = Math.cos(rot), sin = Math.sin(rot);
+  fill(cx - m, cy - m, cx + m, cy + m, (px, py) => {
+    const dx = px - cx, dy = py - cy;
+    const u = (dx * cos + dy * sin) / rx, v = (-dx * sin + dy * cos) / ry;
     return u * u + v * v <= 1;
-  }, c);
+  }, c, a);
 }
-// Ellipse with a cartoon ink outline (drawn first, slightly larger).
-function oEllipse(cx: number, cy: number, rx: number, ry: number, c: RGB, rot = 0, ow = 5) {
-  ellipse(cx, cy, rx + ow, ry + ow, C.ink, rot);
-  ellipse(cx, cy, rx, ry, c, rot);
+function circle(cx: number, cy: number, r: number, c: Col, a = 1): void {
+  ellipse(cx, cy, r, r, c, a);
 }
-
-function rrect(x: number, y: number, w: number, h: number, r: number, c: RGB) {
-  paint(x, y, x + w, y + h, (px, py) => {
-    const qx = Math.max(x + r - px, px - (x + w - r), 0);
-    const qy = Math.max(y + r - py, py - (y + h - r), 0);
-    return qx * qx + qy * qy <= r * r;
-  }, c);
-}
-function oRrect(x: number, y: number, w: number, h: number, r: number, c: RGB, ow = 5) {
-  rrect(x - ow, y - ow, w + 2 * ow, h + 2 * ow, r + ow, C.ink);
-  rrect(x, y, w, h, r, c);
-}
-
-function poly(pts: [number, number][], c: RGB) {
-  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-  paint(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), (x, y) => {
+function poly(pts: [number, number][], c: Col, a = 1): void {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  fill(x0, y0, x1, y1, (px, py) => {
     let inside = false;
     for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
       const [xi, yi] = pts[i], [xj, yj] = pts[j];
-      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+      if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
     }
     return inside;
-  }, c);
+  }, c, a);
 }
-// Polygon with ink outline: stroke each edge as a capsule under the fill.
-function oPoly(pts: [number, number][], c: RGB, ow = 5) {
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i], b = pts[(i + 1) % pts.length];
-    line(a[0], a[1], b[0], b[1], ow * 2, C.ink);
-  }
-  poly(pts, c);
-}
-
-// Thick round-capped line (capsule).
-function line(x1: number, y1: number, x2: number, y2: number, w: number, c: RGB) {
-  const dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy || 1, r = w / 2;
-  paint(Math.min(x1, x2) - r - 1, Math.min(y1, y2) - r - 1,
-        Math.max(x1, x2) + r + 1, Math.max(y1, y2) + r + 1, (x, y) => {
-    let t = ((x - x1) * dx + (y - y1) * dy) / len2;
+function capsule(x0: number, y0: number, x1: number, y1: number, r: number, c: Col, a = 1): void {
+  const dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy || 1;
+  fill(Math.min(x0, x1) - r, Math.min(y0, y1) - r, Math.max(x0, x1) + r, Math.max(y0, y1) + r, (px, py) => {
+    let t = ((px - x0) * dx + (py - y0) * dy) / len2;
     t = Math.max(0, Math.min(1, t));
-    const px = x1 + t * dx - x, py = y1 + t * dy - y;
-    return px * px + py * py <= r * r;
-  }, c);
+    const qx = x0 + t * dx - px, qy = y0 + t * dy - py;
+    return qx * qx + qy * qy <= r * r;
+  }, c, a);
 }
-
-// Elliptical arc stroke between angles a0..a1 (radians, 0 = +x, clockwise).
-function arc(cx: number, cy: number, rx: number, ry: number,
-             a0: number, a1: number, w: number, c: RGB) {
-  const r = Math.max(rx, ry) + w;
-  paint(cx - r, cy - r, cx + r, cy + r, (x, y) => {
-    const u = (x - cx) / rx, v = (y - cy) / ry;
-    const d = Math.sqrt(u * u + v * v);
-    if (Math.abs(d - 1) * Math.min(rx, ry) > w / 2) return false;
-    let a = Math.atan2(v, u);
-    while (a < a0) a += Math.PI * 2;
-    return a <= a1;
-  }, c);
-}
-
-// A puff of cushion stuffing: scalloped cluster of white lobes, ink outline,
-// one soft shade lobe. Deterministic pseudo-random lobes from a seed.
-function fluff(cx: number, cy: number, s: number, seed: number) {
-  let n = seed * 2654435761 % 4294967296;
-  const rnd = () => (n = (n * 1664525 + 1013904223) % 4294967296) / 4294967296;
-  const lobes: [number, number, number][] = [[0, 0, 0.52]];
-  const k = 5 + Math.floor(rnd() * 3);
-  for (let i = 0; i < k; i++) {
-    const a = (i / k) * Math.PI * 2 + rnd() * 0.7;
-    lobes.push([Math.cos(a) * 0.45, Math.sin(a) * 0.34, 0.34 + rnd() * 0.16]);
+function arc(cx: number, cy: number, r: number, a0: number, a1: number, thick: number, c: Col, a = 1): void {
+  const steps = Math.max(8, Math.floor(Math.abs(a1 - a0) * r / 4));
+  let prev: [number, number] = [cx + r * Math.cos(a0), cy + r * Math.sin(a0)];
+  for (let i = 1; i <= steps; i++) {
+    const t = a0 + ((a1 - a0) * i) / steps;
+    const p: [number, number] = [cx + r * Math.cos(t), cy + r * Math.sin(t)];
+    capsule(prev[0], prev[1], p[0], p[1], thick / 2, c, a);
+    prev = p;
   }
-  for (const [lx, ly, lr] of lobes) ellipse(cx + lx * s, cy + ly * s, lr * s + 4, lr * s * 0.86 + 4, C.ink);
-  for (const [lx, ly, lr] of lobes) ellipse(cx + lx * s, cy + ly * s, lr * s, lr * s * 0.86, C.fluff);
-  ellipse(cx - s * 0.12, cy + s * 0.2, s * 0.34, s * 0.16, C.fluffShade);
-  ellipse(cx - s * 0.16, cy - s * 0.18, s * 0.3, s * 0.18, C.white);
+}
+// Puffy cloud of overlapping circles — cushion stuffing / fluff.
+function fluff(cx: number, cy: number, s: number, seed: number): void {
+  const white = C(0xffffff), shade = C(0xdfe6ee);
+  const blobs: [number, number, number][] = [
+    [0, 0, 1], [-0.8, 0.25, 0.7], [0.8, 0.25, 0.72], [-0.45, -0.45, 0.68],
+    [0.45, -0.5, 0.7], [0, 0.5, 0.75], [-1.15, 0.55, 0.45], [1.15, 0.55, 0.48],
+  ];
+  for (const [dx, dy, r] of blobs) {
+    const wob = Math.sin(seed * 12.9898 + dx * 78.233) * 0.12;
+    circle(cx + (dx + wob) * s, cy + dy * s + 3, r * s, shade);
+  }
+  for (const [dx, dy, r] of blobs) {
+    const wob = Math.sin(seed * 12.9898 + dx * 78.233) * 0.12;
+    circle(cx + (dx + wob) * s, cy + dy * s, r * s, white);
+  }
 }
 
-// ---------- room ----------
-paint(0, 0, W, H, () => true, C.wall);
-for (let x = 0; x < W; x += 128) rrect(x, 0, 56, 800, 0, C.wallStripe);
-rrect(0, 796, W, 10, 0, C.ink);                       // skirting line
-paint(0, 806, W, H, () => true, C.floor);
-for (let i = 0; i < 5; i++) line(0, 848 + i * 42, W, 848 + i * 42, 4, C.floorDark);
-for (let i = 0; i < 7; i++) line(90 + i * 150, 806, 40 + i * 170, H, 4, C.floorDark);
+// ---------- palette ----------
+const wallDark = C(0x22303f), wallPanel = C(0xe9e1cb), chartLine = C(0x8d99a6);
+const floor = C(0x2c3a48), ink = C(0x1b1b22);
+const gold = C(0xe0a33e), goldDark = C(0xb97824), goldLight = C(0xf6cf8a), cream = C(0xfbeed3);
+const pink = C(0xe88ca0), cushionRed = C(0xa63a4a), cushionDark = C(0x7e2a38);
+const catGrey = C(0x9aa5b1), catDark = C(0x6e7a88), teddy = C(0x9c6b43), teddyLight = C(0xd9b48c);
+const wood = C(0x5d4630), woodDark = C(0x43301f), placard = C(0xf7f4ec), barGrey = C(0x555c66);
+const sweat = C(0x6fc3e7), redLight = C(0xe5484d), blueLight = C(0x3e7bfa);
 
-// Crooked picture frame on the wall: something in this room has been disturbed.
-{
-  const cx = 836, cy = 168, rot = 0.16, cs = Math.cos(rot), sn = Math.sin(rot);
-  const corner = (dx: number, dy: number): [number, number] =>
-    [cx + dx * cs - dy * sn, cy + dx * sn + dy * cs];
-  oPoly([corner(-86, -66), corner(86, -66), corner(86, 66), corner(-86, 66)], C.wood, 5);
-  poly([corner(-68, -48), corner(68, -48), corner(68, 48), corner(-68, 48)], [186, 220, 226]);
-  // tiny painted hill + sun inside the frame
-  const sun = corner(34, -22); ellipse(sun[0], sun[1], 15, 15, C.tag);
-  poly([corner(-68, 48), corner(-16, -6), corner(26, 48)], [110, 168, 110]);
-  poly([corner(2, 48), corner(44, 4), corner(68, 48)], [88, 146, 92]);
+// ---------- background: lineup wall + height chart ----------
+rect(0, 0, W, H, wallDark);
+rrect(56, 48, 912, 812, 18, wallPanel);
+// height-chart horizontal lines
+for (let i = 0; i < 8; i++) {
+  const y = 140 + i * 96;
+  rect(56, y, 912, i % 2 === 0 ? 7 : 4, chartLine, 0.75);
+  rect(56, y - 16, 54, 7, chartLine, 0.9); // tick marks, left
+  rect(914, y - 16, 54, 7, chartLine, 0.9); // tick marks, right
 }
-// Round clock, hands at five past innocence.
-oEllipse(168, 158, 62, 62, C.white, 0, 6);
-line(168, 158, 168, 116, 7, C.ink);
-line(168, 158, 198, 172, 7, C.ink);
-ellipse(168, 158, 7, 7, C.collar);
+// police light glow, top corners
+circle(96, 96, 58, redLight, 0.28); circle(96, 96, 30, redLight, 0.85);
+circle(928, 96, 58, blueLight, 0.28); circle(928, 96, 30, blueLight, 0.85);
+// floor
+rect(0, 860, W, 164, floor);
+rect(0, 860, W, 8, C(0x1a242f));
+// spotlight pool behind the dog
+ellipse(512, 500, 330, 400, C(0xffffff), 0.35);
 
-// Rug
-ellipse(512, 918, 430, 86, C.ink);
-ellipse(512, 918, 422, 79, C.rug);
-ellipse(512, 918, 356, 60, C.rugRing);
-ellipse(512, 918, 330, 52, C.rug);
+// ---------- suspect 1: cat (left, small, innocent) ----------
+(function cat(cx: number, base: number): void {
+  ellipse(cx, base - 105, 78, 108, catGrey);                 // body
+  ellipse(cx, base - 78, 48, 70, C(0xcdd5dd));               // belly
+  capsule(cx - 62, base - 40, cx - 108, base - 128, 17, catGrey); // tail up
+  circle(cx - 110, base - 138, 20, catDark);
+  poly([[cx - 66, base - 268], [cx - 58, base - 336], [cx - 8, base - 292]], catGrey); // ears
+  poly([[cx + 66, base - 268], [cx + 58, base - 336], [cx + 8, base - 292]], catGrey);
+  poly([[cx - 54, base - 282], [cx - 50, base - 316], [cx - 22, base - 292]], pink);
+  poly([[cx + 54, base - 282], [cx + 50, base - 316], [cx + 22, base - 292]], pink);
+  circle(cx, base - 238, 74, catGrey);                        // head
+  // stripes
+  capsule(cx - 30, base - 306, cx - 30, base - 284, 6, catDark);
+  capsule(cx, base - 312, cx, base - 288, 6, catDark);
+  capsule(cx + 30, base - 306, cx + 30, base - 284, 6, catDark);
+  // wide innocent eyes looking UP (away from the crime)
+  ellipse(cx - 28, base - 248, 17, 21, C(0xffffff));
+  ellipse(cx + 28, base - 248, 17, 21, C(0xffffff));
+  circle(cx - 28, base - 258, 8, ink); circle(cx + 28, base - 258, 8, ink);
+  circle(cx - 25, base - 262, 3, C(0xffffff)); circle(cx + 31, base - 262, 3, C(0xffffff));
+  poly([[cx - 8, base - 222], [cx + 8, base - 222], [cx, base - 210]], pink); // nose
+  arc(cx - 11, base - 212, 12, 0.15 * Math.PI, 0.85 * Math.PI, 5, ink);
+  arc(cx + 11, base - 212, 12, 0.15 * Math.PI, 0.85 * Math.PI, 5, ink);
+  // whiskers
+  capsule(cx - 44, base - 218, cx - 92, base - 228, 3, catDark);
+  capsule(cx - 44, base - 208, cx - 90, base - 200, 3, catDark);
+  capsule(cx + 44, base - 218, cx + 92, base - 228, 3, catDark);
+  capsule(cx + 44, base - 208, cx + 90, base - 200, 3, catDark);
+  // paws raised in surrender
+  capsule(cx - 58, base - 150, cx - 104, base - 216, 18, catGrey);
+  capsule(cx + 58, base - 150, cx + 104, base - 216, 18, catGrey);
+  circle(cx - 108, base - 226, 22, catGrey); circle(cx + 108, base - 226, 22, catGrey);
+  ellipse(cx - 108, base - 226, 10, 12, pink); ellipse(cx + 108, base - 226, 10, 12, pink);
+  ellipse(cx - 42, base - 8, 34, 15, catDark); ellipse(cx + 42, base - 8, 34, 15, catDark); // feet
+})(196, 872);
 
-// ---------- sofa ----------
-/* (sofa shadow omitted: it muddied the rug) */
-// backrest
-oRrect(168, 330, 688, 330, 64, C.sofa, 6);
-oRrect(196, 356, 300, 250, 48, C.sofaLight, 4);       // back cushions
-oRrect(528, 356, 300, 250, 48, C.sofaLight, 4);
-for (const bx of [272, 420, 604, 752])                // cushion buttons
-  for (const by of [430, 530]) ellipse(bx, by, 9, 9, C.sofaDark);
-// seat base
-oRrect(168, 612, 688, 196, 40, C.sofaDark, 6);
-oRrect(206, 626, 282, 92, 30, C.sofaLight, 4);       // intact left seat cushion
-// armrests
-oRrect(112, 500, 128, 300, 52, C.sofa, 6);
-oRrect(784, 500, 128, 300, 52, C.sofa, 6);
-ellipse(176, 528, 52, 30, C.sofaLight);
-ellipse(848, 528, 52, 30, C.sofaLight);
-// legs
-for (const lx of [196, 796]) oPoly([[lx, 800], [lx + 34, 800], [lx + 28, 862], [lx + 6, 862]], C.wood, 4);
+// ---------- suspect 2: teddy bear (right, small, innocent) ----------
+(function bear(cx: number, base: number): void {
+  ellipse(cx, base - 100, 80, 104, teddy);
+  ellipse(cx, base - 82, 50, 68, teddyLight);
+  circle(cx - 58, base - 296, 34, teddy); circle(cx + 58, base - 296, 34, teddy); // ears
+  circle(cx - 58, base - 296, 17, teddyLight); circle(cx + 58, base - 296, 17, teddyLight);
+  circle(cx, base - 232, 72, teddy);                          // head
+  ellipse(cx, base - 206, 38, 28, teddyLight);                // muzzle
+  ellipse(cx, base - 222, 15, 11, ink);                       // nose
+  capsule(cx, base - 212, cx, base - 196, 5, ink);
+  arc(cx - 13, base - 200, 14, 0.1 * Math.PI, 0.9 * Math.PI, 5, ink);
+  arc(cx + 13, base - 200, 14, 0.1 * Math.PI, 0.9 * Math.PI, 5, ink);
+  // button eyes, also looking up
+  circle(cx - 27, base - 252, 10, ink); circle(cx + 27, base - 252, 10, ink);
+  circle(cx - 30, base - 256, 3.5, C(0xffffff)); circle(cx + 24, base - 256, 3.5, C(0xffffff));
+  // arms up in surrender
+  capsule(cx - 62, base - 148, cx - 112, base - 214, 22, teddy);
+  capsule(cx + 62, base - 148, cx + 112, base - 214, 22, teddy);
+  circle(cx - 116, base - 224, 26, teddy); circle(cx + 116, base - 224, 26, teddy);
+  ellipse(cx - 116, base - 224, 12, 14, teddyLight); ellipse(cx + 116, base - 224, 12, 14, teddyLight);
+  ellipse(cx - 46, base - 10, 38, 17, teddy); ellipse(cx + 46, base - 10, 38, 17, teddy);
+  ellipse(cx - 46, base - 12, 20, 10, teddyLight); ellipse(cx + 46, base - 12, 20, 10, teddyLight);
+})(828, 872);
 
-// The crime scene: right seat cushion burst open, dark hole, torn flaps.
-ellipse(648, 676, 196, 62, C.ink);
-ellipse(648, 676, 186, 54, C.sofaHole);
-oPoly([[486, 640], [560, 596], [578, 668], [516, 700]], C.sofa, 4);   // torn flaps
-oPoly([[742, 606], [826, 652], [772, 712], [706, 668]], C.sofa, 4);
-oPoly([[596, 724], [664, 756], [716, 716], [650, 694]], C.sofaLight, 4);
-// stitching dashes along the burst seam
-for (let i = 0; i < 9; i++) {
-  const a = Math.PI * (0.08 + i * 0.105);
-  const x = 648 + Math.cos(a) * 186, y = 676 - Math.sin(a) * 54;
-  line(x - 9, y, x + 9, y - 3, 5, C.cream);
+// ---------- the accused: big golden retriever, center ----------
+const dx = 512;
+// raised denial arm (viewer left) — behind head/body junction
+capsule(dx - 168, 640, dx - 268, 470, 46, gold);
+capsule(dx - 168, 640, dx - 268, 470, 46, goldDark, 0.18);
+// body (bottom tucked behind the evidence table)
+ellipse(dx, 696, 226, 156, gold);
+ellipse(dx, 730, 150, 112, goldLight);
+// floppy ears (behind head)
+ellipse(dx - 196, 402, 66, 138, goldDark, 1, 0.28);
+ellipse(dx + 196, 402, 66, 138, goldDark, 1, -0.28);
+ellipse(dx - 196, 420, 40, 104, C(0x9a611c), 1, 0.28);
+ellipse(dx + 196, 420, 40, 104, C(0x9a611c), 1, -0.28);
+// head
+ellipse(dx, 384, 208, 188, gold);
+ellipse(dx, 330, 168, 128, C(0xeab154)); // forehead light
+// raised paw (drawn over ear edge) with toe beans
+ellipse(dx - 282, 428, 58, 68, gold, 1, -0.25);
+ellipse(dx - 282, 448, 30, 34, pink, 1, -0.25);
+circle(dx - 322, 392, 15, pink); circle(dx - 288, 376, 16, pink);
+circle(dx - 252, 380, 15, pink); circle(dx - 226, 404, 13, pink);
+// muzzle
+ellipse(dx, 478, 112, 82, cream);
+ellipse(dx, 438, 46, 34, ink);                       // nose
+ellipse(dx - 14, 428, 16, 10, C(0x5a5a66));          // nose shine
+capsule(dx, 470, dx, 500, 7, ink);
+// guilty wobbly mouth: flat line with a tremble kink
+capsule(dx - 58, 522, dx - 18, 514, 8, ink);
+capsule(dx - 18, 514, dx + 16, 526, 8, ink);
+capsule(dx + 16, 526, dx + 58, 516, 8, ink);
+// tongue tip poking out sideways — caught mid-lick
+ellipse(dx + 66, 534, 26, 15, pink, 1, 0.5);
+// eyes: big whites, pupils slammed down-right toward the cushion (side-eye)
+ellipse(dx - 84, 356, 44, 50, C(0xffffff));
+ellipse(dx + 84, 356, 44, 50, C(0xffffff));
+circle(dx - 62, 380, 19, ink);
+circle(dx + 106, 380, 19, ink);
+circle(dx - 56, 373, 6, C(0xffffff));
+circle(dx + 112, 373, 6, C(0xffffff));
+// raised worried brows
+arc(dx - 84, 316, 52, 1.15 * Math.PI, 1.8 * Math.PI, 13, goldDark);
+arc(dx + 84, 316, 52, 1.2 * Math.PI, 1.85 * Math.PI, 13, goldDark);
+// sweat drops flying off
+for (const [sx, sy, s] of [[dx - 238, 268, 1], [dx + 244, 252, 1.15], [dx + 262, 330, 0.8]] as [number, number, number][]) {
+  poly([[sx, sy - 30 * s], [sx - 17 * s, sy + 12 * s], [sx + 17 * s, sy + 12 * s]], sweat);
+  circle(sx, sy + 12 * s, 17 * s, sweat);
+  circle(sx - 6 * s, sy + 6 * s, 5 * s, C(0xd8f2fd));
 }
+// THE TELL: white cushion fluff stuck all over head and ears
+fluff(dx - 96, 216, 34, 1);
+fluff(dx + 30, 196, 40, 2);
+fluff(dx + 138, 238, 30, 3);
+fluff(dx - 208, 330, 26, 4);
+fluff(dx + 214, 356, 24, 5);
+fluff(dx - 150, 262, 22, 6);
+circle(dx - 40, 486, 13, C(0xffffff)); // fluff on the muzzle too
+circle(dx + 128, 452, 11, C(0xffffff));
 
-// Stuffing erupting from the hole, behind and around where the dog sits.
-fluff(560, 640, 92, 11); fluff(716, 632, 100, 23); fluff(640, 606, 84, 37);
-fluff(472, 676, 66, 41); fluff(806, 684, 70, 53);
+// ---------- mugshot placard (bars + dots only, no words) ----------
+rrect(dx - 148, 588, 296, 152, 16, ink);
+rrect(dx - 136, 600, 272, 128, 10, placard);
+rect(dx - 104, 622, 150, 20, barGrey);          // "name" bar
+circle(dx + 84, 632, 13, redLight);             // stamp dot
+rect(dx - 104, 660, 208, 14, barGrey);
+rect(dx - 104, 688, 128, 14, barGrey);
+for (let i = 0; i < 5; i++) circle(dx + 34 + i * 20, 695, 6, barGrey); // dot row
+// paws gripping the placard edges
+ellipse(dx - 152, 674, 40, 52, gold);
+ellipse(dx + 152, 674, 40, 52, gold);
+capsule(dx - 168, 650, dx - 140, 650, 6, goldDark);
+capsule(dx - 170, 674, dx - 140, 674, 6, goldDark);
+capsule(dx + 140, 650, dx + 168, 650, 6, goldDark);
+capsule(dx + 140, 674, dx + 170, 674, 6, goldDark);
 
-// ---------- the defendant ----------
-// Tail wagging innocently up over the right armrest.
-for (const [w, c] of [[46, C.ink], [34, C.gold]] as [number, RGB][]) {
-  line(626, 752, 736, 732, w, c);
-  line(736, 732, 818, 668, w, c);
-  line(818, 668, 848, 592, w, c);
-}
-line(830, 636, 848, 592, 34, C.cream);                // pale feathered tip
-arc(884, 600, 36, 36, -1.3, 0.4, 6, C.ink);           // wag motion marks
-arc(900, 636, 48, 48, -1.2, 0.4, 6, C.ink);
+// ---------- evidence table + Exhibit A: the shredded cushion ----------
+rect(292, 884, 34, 96, woodDark); rect(698, 884, 34, 96, woodDark); // legs
+rrect(258, 848, 508, 44, 10, wood);
+rect(258, 848, 508, 12, C(0x77593a));
+// cushion body, slumped and torn
+rrect(336, 742, 352, 118, 42, cushionRed);
+ellipse(512, 770, 176, 34, C(0xbc4a5c));        // top light
+// button tufts + stitched seam
+circle(408, 812, 10, cushionDark); circle(616, 812, 10, cushionDark);
+capsule(372, 832, 652, 832, 5, cushionDark, 0.7);
+// the tear: jagged white gash with stuffing erupting
+poly([[446, 758], [486, 792], [462, 806], [512, 830], [548, 796], [584, 824],
+      [578, 766], [540, 788], [516, 754], [486, 782]], C(0xf3e9d8));
+fluff(512, 762, 38, 7);
+fluff(438, 788, 26, 8);
+fluff(592, 784, 28, 9);
+fluff(512, 726, 24, 10);                        // stuffing fountain top
+// fluff spilling off the table and across the floor
+fluff(352, 856, 26, 11); fluff(676, 858, 24, 12);
+fluff(300, 946, 30, 13); fluff(724, 952, 34, 14); fluff(512, 968, 26, 15);
+fluff(150, 962, 22, 16); fluff(884, 958, 24, 17);
+circle(420, 916, 12, C(0xffffff)); circle(618, 922, 10, C(0xffffff));
 
-// Haunches + body, sitting squarely in the wreckage.
-oEllipse(392, 712, 86, 74, C.gold, -0.35, 6);
-oEllipse(632, 712, 86, 74, C.gold, 0.35, 6);
-oEllipse(512, 646, 148, 158, C.gold, 0, 6);
-ellipse(512, 668, 96, 122, C.cream);                  // chest bib
-arc(512, 668, 96, 122, 0.25, Math.PI - 0.25, 5, C.goldDark);
-
-// Left front leg planted down in the fluff; paw with toe lines.
-line(446, 640, 438, 762, 62, C.ink);
-line(446, 640, 438, 762, 50, C.gold);
-oEllipse(436, 776, 46, 30, C.cream, 0, 5);
-line(420, 758, 420, 786, 5, C.ink); line(448, 758, 448, 786, 5, C.ink);
-
-// (right paw is drawn after the head so it stays in front of the ear)
-
-// Head-shake motion arcs beside the cheeks: the universal "nope, not me".
-arc(512, 412, 218, 152, Math.PI * 0.84, Math.PI * 1.16, 7, C.cream);
-arc(512, 412, 246, 178, Math.PI * 0.88, Math.PI * 1.12, 7, C.cream);
-arc(512, 412, 218, 152, -Math.PI * 0.16, Math.PI * 0.16, 7, C.cream);
-arc(512, 412, 246, 178, -Math.PI * 0.12, Math.PI * 0.12, 7, C.cream);
-
-// Ears first (behind head), long and darker, feathered tips.
-oEllipse(376, 452, 58, 128, C.goldDark, 0.32, 6);
-oEllipse(648, 452, 58, 128, C.goldDark, -0.32, 6);
-arc(368, 520, 34, 62, 0.5, 2.4, 5, C.ink);
-arc(656, 520, 34, 62, 0.75, 2.65, 5, C.ink);
-
-// Head: broad, calm, unshakeably innocent.
-oEllipse(512, 412, 158, 140, C.gold, 0, 6);
-ellipse(512, 330, 104, 52, C.goldLight);              // forehead light
-// cheek feathering
-arc(392, 486, 44, 58, 0.4, 2.2, 5, C.goldDark);
-arc(632, 486, 44, 58, 0.95, 2.75, 5, C.goldDark);
-
-// Muzzle
-oEllipse(512, 492, 92, 64, C.cream, 0, 5);
-oRrect(472, 446, 80, 46, 22, C.nose, 4);              // nose
-ellipse(494, 460, 16, 8, [120, 100, 96]);             // nose shine
-line(512, 492, 512, 514, 6, C.ink);                   // philtrum
-arc(486, 506, 27, 20, 0.15, Math.PI * 0.62, 6, C.ink);   // smug closed smile
-arc(538, 506, 27, 20, Math.PI * 0.38, Math.PI * 0.85, 6, C.ink);
-// one tiny fang of plausible deniability
-oPoly([[466, 522], [482, 524], [473, 544]], C.white, 3);
-
-// Eyes: half-lidded, gazing off to the side, nowhere near the cushion.
-for (const ex of [448, 576]) {
-  oEllipse(ex, 404, 30, 32, C.white, 0, 5);
-  ellipse(ex - 16, 402, 11, 13, C.nose);              // pupil glancing away (left)
-  ellipse(ex - 20, 396, 4, 4.5, C.white);
-  ellipse(ex, 378, 33, 23, C.gold);                   // heavy calm lid over the top
-  arc(ex, 422, 31, 35, Math.PI * 1.16, Math.PI * 1.84, 6, C.ink);   // lid line
-}
-// Raised innocent brows
-arc(448, 352, 36, 20, Math.PI * 1.15, Math.PI * 1.85, 8, C.goldDark);
-arc(576, 352, 36, 20, Math.PI * 1.15, Math.PI * 1.85, 8, C.goldDark);
-
-// Collar + tag
-arc(512, 520, 108, 66, 0.35, Math.PI - 0.35, 26, C.ink);
-arc(512, 520, 108, 66, 0.35, Math.PI - 0.35, 17, C.collar);
-oEllipse(512, 592, 20, 20, C.tag, 0, 4);
-ellipse(512, 592, 6, 6, C.goldDark);
-
-// Right paw RAISED in front of the ear, pad out: "stop — wasn't me."
-line(582, 652, 692, 578, 64, C.ink);
-line(582, 652, 692, 578, 52, C.gold);
-oEllipse(726, 546, 54, 60, C.cream, 0.25, 6);
-ellipse(726, 564, 25, 20, C.tongue);                  // main pad
-for (const [tx, ty] of [[690, 512], [718, 500], [748, 506], [766, 530]] as [number, number][])
-  ellipse(tx, ty, 11, 14, C.tongue);                  // toe beans
-
-// Evidence he has not noticed: fluff hat, fluff on nose, fluff in mouth corner.
-fluff(566, 282, 58, 67);
-fluff(468, 452, 30, 71);
-fluff(596, 528, 34, 83);
-
-// The burst cushion in front: torn hole edges, fabric flaps, stuffing
-// spilling over the seat edge around his haunches.
-ellipse(318, 752, 96, 36, C.ink); ellipse(318, 752, 88, 29, C.sofaHole);
-ellipse(706, 752, 96, 36, C.ink); ellipse(706, 752, 88, 29, C.sofaHole);
-oPoly([[238, 706], [330, 762], [232, 796]], C.sofa, 4);
-oPoly([[786, 706], [694, 762], [792, 796]], C.sofa, 4);
-oPoly([[452, 796], [512, 748], [572, 796], [512, 824]], C.sofaLight, 4);
-for (let i = 0; i < 7; i++) line(258 + i * 18, 742 - (i % 2) * 6, 270 + i * 18, 738 - (i % 2) * 6, 5, C.cream);
-for (let i = 0; i < 7; i++) line(646 + i * 18, 742 - (i % 2) * 6, 658 + i * 18, 738 - (i % 2) * 6, 5, C.cream);
-fluff(302, 722, 72, 193); fluff(722, 728, 78, 197);
-fluff(424, 798, 56, 199); fluff(606, 802, 60, 211); fluff(512, 822, 52, 223);
-
-// ---------- fluff everywhere ----------
-fluff(150, 300, 54, 97);  fluff(268, 176, 42, 103); fluff(700, 150, 48, 109);
-fluff(892, 392, 58, 113); fluff(118, 560, 46, 127); fluff(330, 268, 34, 131);
-fluff(760, 286, 36, 137); fluff(620, 210, 30, 139); fluff(420, 140, 28, 149);
-fluff(210, 700, 40, 151); fluff(884, 640, 44, 157);
-// floor piles
-fluff(240, 900, 84, 163); fluff(392, 932, 62, 167); fluff(700, 926, 76, 173);
-fluff(846, 896, 66, 179); fluff(540, 946, 54, 181); fluff(128, 852, 48, 191);
-// stray wisps drifting down
-for (const [wx, wy] of [[300, 380], [724, 420], [196, 452], [828, 520], [452, 216]] as [number, number][])
-  arc(wx, wy, 22, 12, 0.2, Math.PI * 0.9, 5, C.fluffShade);
+// ---------- frame ----------
+rect(0, 0, W, 14, ink); rect(0, H - 14, W, 14, ink);
+rect(0, 0, 14, H, ink); rect(W - 14, 0, 14, H, ink);
 
 // ---------- downsample + PNG encode ----------
 const raw = Buffer.alloc(H * (1 + W * 3));
 for (let y = 0; y < H; y++) {
-  raw[y * (1 + W * 3)] = 0; // filter: none
+  const row = y * (1 + W * 3);
+  raw[row] = 0; // filter: none
   for (let x = 0; x < W; x++) {
-    const o = y * (1 + W * 3) + 1 + x * 3;
     for (let ch = 0; ch < 3; ch++) {
       let sum = 0;
       for (let dy = 0; dy < SS; dy++)
-        for (let dx = 0; dx < SS; dx++)
-          sum += buf[((y * SS + dy) * SW + x * SS + dx) * 3 + ch];
-      raw[o + ch] = Math.round(sum / (SS * SS));
+        for (let dxs = 0; dxs < SS; dxs++)
+          sum += buf[((y * SS + dy) * RW + x * SS + dxs) * 3 + ch];
+      raw[row + 1 + x * 3 + ch] = Math.round(sum / (SS * SS));
     }
   }
 }
-
 const crcTable = new Int32Array(256);
 for (let n = 0; n < 256; n++) {
   let c = n;
   for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
   crcTable[n] = c;
 }
-function crc32(data: Buffer): number {
+function crc32(b: Buffer): number {
   let c = 0xffffffff;
-  for (let i = 0; i < data.length; i++) c = crcTable[(c ^ data[i]) & 0xff] ^ (c >>> 8);
+  for (let i = 0; i < b.length; i++) c = crcTable[(c ^ b[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
 function chunk(type: string, data: Buffer): Buffer {
@@ -358,15 +328,14 @@ function chunk(type: string, data: Buffer): Buffer {
 }
 const ihdr = Buffer.alloc(13);
 ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4);
-ihdr[8] = 8; ihdr[9] = 2; // 8-bit truecolour RGB
+ihdr[8] = 8; ihdr[9] = 2; // 8-bit RGB
 const png = Buffer.concat([
   Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
   chunk("IHDR", ihdr),
   chunk("IDAT", deflateSync(raw, { level: 9 })),
   chunk("IEND", Buffer.alloc(0)),
 ]);
-
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+const outDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
 mkdirSync(outDir, { recursive: true });
 writeFileSync(join(outDir, "entry.png"), png);
-console.log(`entry.png ${W}x${H} ${png.length} bytes -> ${join(outDir, "entry.png")}`);
+console.log(`wrote ${join(outDir, "entry.png")} (${png.length} bytes)`);
